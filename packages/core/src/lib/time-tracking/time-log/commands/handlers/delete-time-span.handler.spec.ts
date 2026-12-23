@@ -108,3 +108,69 @@ describe('DeleteTimeSpanHandler', () => {
 		expect(execute).not.toHaveBeenCalled();
 	});
 });
+
+/**
+ * Deleting a slot from the middle of a log (a screenshot, or manual time inside a tracked log) splits the log in
+ * two. The part after the deleted slot was cloned from the log AFTER its stop time had been cut back, so its
+ * duration was negative and it was never saved: every hour tracked after the deleted slot was lost.
+ */
+describe('DeleteTimeSpanHandler, splitting a log', () => {
+	beforeEach(() => {
+		jest.spyOn(console, 'log').mockImplementation(() => undefined);
+	});
+
+	afterEach(() => jest.restoreAllMocks());
+
+	/** The middle slot of the tracked log: 10:10 to 10:20. */
+	const MIDDLE_RANGE = {
+		start: new Date('2026-10-12T10:10:00.000Z'),
+		end: new Date('2026-10-12T10:20:00.000Z')
+	};
+
+	async function deleteMiddleSlot() {
+		const saved: TimeLog[] = [];
+		const lastSlot = { id: TRACKED_LOG.timeSlots[2].id, timeLogs: [{ id: LOG_ID }] } as ITimeSlot;
+		const timeLogRepository = {
+			findOne: jest.fn(async () => ({ ...TRACKED_LOG })),
+			save: jest.fn(async (log: TimeLog) => {
+				saved.push({ ...log });
+				return log;
+			})
+		};
+		const timeSlotRepository = {
+			find: jest.fn(async () => [lastSlot]),
+			save: jest.fn(async (slots: ITimeSlot[]) => slots)
+		};
+		const execute = jest.fn(async () => undefined);
+		const handler = new DeleteTimeSpanHandler(
+			timeLogRepository as any,
+			timeSlotRepository as any,
+			{ execute } as any
+		);
+
+		await handler.execute(new DeleteTimeSpanCommand(MIDDLE_RANGE, { ...TRACKED_LOG }, TRACKED_LOG.timeSlots[1]));
+
+		return { saved, timeSlotRepository };
+	}
+
+	it('keeps the time tracked before and after the deleted slot', async () => {
+		const { saved } = await deleteMiddleSlot();
+
+		expect(saved.map(({ id, startedAt, stoppedAt }) => ({ id, startedAt, stoppedAt }))).toEqual([
+			{ id: LOG_ID, startedAt: TRACKED_LOG.startedAt, stoppedAt: MIDDLE_RANGE.start },
+			{ id: undefined, startedAt: MIDDLE_RANGE.end, stoppedAt: TRACKED_LOG.stoppedAt }
+		]);
+	});
+
+	it('moves only the slots after the deleted one to the new log', async () => {
+		const { saved, timeSlotRepository } = await deleteMiddleSlot();
+
+		expect(saved[1]?.timeSlots).toBeUndefined();
+		const [[slots]] = timeSlotRepository.save.mock.calls;
+		expect(slots).toHaveLength(1);
+		expect(slots[0].id).toBe(TRACKED_LOG.timeSlots[2].id);
+		expect(slots[0].timeLogs).toEqual([
+			expect.objectContaining({ startedAt: MIDDLE_RANGE.end, stoppedAt: TRACKED_LOG.stoppedAt })
+		]);
+	});
+});

@@ -313,9 +313,18 @@ export class ScreenshotComponent extends BaseSelectorFilterComponent implements 
 							organizationId,
 							tenantId
 						})
+					).pipe(
+						tap(() => this._handleDeletedSlots(allIds)),
+						catchError((error) => {
+							this._toastrService.danger(error);
+							// Part of the selection may be gone already: show what is left
+							this.selectedIds = {};
+							this.selectedIdsCount = 0;
+							this.screenshots$.next(true);
+							return EMPTY;
+						})
 					)
 				),
-				tap(() => this._handleDeletedSlots(allIds)),
 				untilDestroyed(this)
 			)
 			.subscribe();

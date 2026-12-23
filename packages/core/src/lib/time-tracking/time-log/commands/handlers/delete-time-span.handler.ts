@@ -346,6 +346,8 @@ export class DeleteTimeSpanHandler implements ICommandHandler<DeleteTimeSpanComm
 		const startedAtMoment = moment(startedAt); // Get the started at moment
 		const startMoment = moment(start); // Get the start moment
 		const remainingDuration = startMoment.diff(startedAtMoment, 'seconds'); // Calculate the remaining duration
+		// Where the second part ends: read before the first part's stop time is cut back below
+		const { stoppedAt } = timeLog;
 
 		// If there is remaining duration
 		if (remainingDuration > 0) {
@@ -388,7 +390,7 @@ export class DeleteTimeSpanHandler implements ICommandHandler<DeleteTimeSpanComm
 		}
 
 		// Handle the creation of the new time log
-		await this.createAndSyncNewTimeLog(timeLog, end);
+		await this.createAndSyncNewTimeLog(timeLog, end, stoppedAt);
 	}
 
 	/**
@@ -396,11 +398,14 @@ export class DeleteTimeSpanHandler implements ICommandHandler<DeleteTimeSpanComm
 	 *
 	 * @param timeLog - The original time log (will be cloned).
 	 * @param end - The new start time for the new log.
+	 * @param stoppedAt - The stop time of the log before it was split.
 	 */
-	private async createAndSyncNewTimeLog(timeLog: ITimeLog, end: Date): Promise<void> {
-		const clone: TimeLog = omit(timeLog, ['createdAt', 'updatedAt', 'id']);
+	private async createAndSyncNewTimeLog(timeLog: ITimeLog, end: Date, stoppedAt: Date): Promise<void> {
+		// Without the original's slots: only the ones in the new log's range are linked to it, below
+		const clone: TimeLog = omit(timeLog, ['createdAt', 'updatedAt', 'id', 'timeSlots']);
 		const newLog = clone;
 		newLog.startedAt = end;
+		newLog.stoppedAt = stoppedAt;
 
 		// Calculate the remaining duration of the new log
 		const newLogRemainingDuration = moment(newLog.stoppedAt).diff(moment(newLog.startedAt), 'seconds');

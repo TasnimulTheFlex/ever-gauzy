@@ -27,6 +27,9 @@ import {
 } from '@gauzy/contracts';
 import { API_PREFIX, toParams } from '@gauzy/ui-core/common';
 
+/** The API's query parser (`qs`) reads a longer indexed list as an object, and the delete is refused. */
+const MAX_IDS_PER_REQUEST = 20;
+
 @Injectable({
 	providedIn: 'root'
 })
@@ -245,25 +248,37 @@ export class TimesheetService {
 	}
 
 	/**
-	 * Deletes multiple time slots based on the provided request.
+	 * Deletes multiple time slots based on the provided request, at most `MAX_IDS_PER_REQUEST` per call.
 	 *
 	 * @param request - The request object containing parameters for deletion.
 	 * @returns A Promise that resolves when the time slots are deleted.
 	 */
 	deleteTimeSlots(request: IDeleteTimeSlot): Promise<Object> {
-		return firstValueFrom(
-			this.http.delete(`${API_PREFIX}/timesheet/time-slot`, {
-				params: toParams(request)
-			})
-		);
+		return this.deleteInBatches('time-slot', 'ids', request);
 	}
 
 	deleteLogs(request) {
-		return firstValueFrom(
-			this.http.delete(`${API_PREFIX}/timesheet/time-log`, {
-				params: toParams(request)
-			})
-		);
+		return this.deleteInBatches('time-log', 'logIds', request);
+	}
+
+	/**
+	 * Sends a bulk delete as consecutive requests the API can parse, stopping at the first one refused.
+	 *
+	 * @param path - The timesheet resource to delete from.
+	 * @param key - The request property that holds the ids.
+	 * @param request - The delete request.
+	 * @returns The response to the last request.
+	 */
+	private async deleteInBatches(path: string, key: string, request: object): Promise<Object> {
+		const ids: ID[] = request[key];
+		let response: Object;
+		for (let start = 0; start < ids.length; start += MAX_IDS_PER_REQUEST) {
+			const batch = { ...request, [key]: ids.slice(start, start + MAX_IDS_PER_REQUEST) };
+			response = await firstValueFrom(
+				this.http.delete(`${API_PREFIX}/timesheet/${path}`, { params: toParams(batch) })
+			);
+		}
+		return response;
 	}
 
 	/**
